@@ -306,7 +306,7 @@ internal sealed class MainForm : Form
 
         var versionLabel = new Label
         {
-            Text = "v1.1.0",
+            Text = "v1.1.1",
             Font = _smallFont,
             ForeColor = Color.FromArgb(156, 163, 175),
             TextAlign = ContentAlignment.TopRight,

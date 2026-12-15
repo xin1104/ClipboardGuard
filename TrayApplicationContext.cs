@@ -180,7 +180,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         if (_mainForm is null || _mainForm.IsDisposed)
         {
-            _mainForm = new MainForm(_engine, _icons.NormalIcon, SyncMenuStates, _latestStatusMessage);
+            _mainForm = new MainForm(_engine, _icons.WindowIcon, SyncMenuStates, _latestStatusMessage);
             _mainForm.FormClosed += (_, _) =>
             {
                 _mainForm?.Dispose();

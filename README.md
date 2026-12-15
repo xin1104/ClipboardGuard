@@ -1,92 +1,51 @@
-# ClipboardGuard（剪贴板守护）
+# ClipboardGuard
 
-一款面向 Windows 10 / 11 的轻量级剪贴板防死锁托盘守护工具，用于自动检测并解除后台进程长时间独占剪贴板导致的“无法复制 / `Ctrl+C` 失灵”问题。
+中文 | [English](./README_EN.md)
 
-## 解决什么问题
+ClipboardGuard 是一个轻量的 Windows 系统托盘小工具，用来自动处理后台程序卡死剪贴板导致的 `Ctrl+C` 复制失灵问题。
 
-在 Windows 中，全局剪贴板同一时刻只允许一个窗口打开并持有锁。日常同时开启**跨设备剪贴板**与**远程控制剪贴板同步**时，经常会出现以下冲突：
+在 Windows 上同时开着输入法跨设备剪贴板（比如搜狗、微信输入法、豆包输入法）和远程控制软件（比如 UU 远程、Windows 远程桌面、ToDesk、向日葵）时，很容易碰上剪贴板互锁：远控软件同步图片或文件时通常会先在剪贴板放一个延迟拉取占位，输入法的跨屏服务一察觉变动就会锁住全局剪贴板去读数据。一旦遇到远端网速慢、远控已断开但占位还在，或者后台云同步进程长期挂起，剪贴板就会被锁住几十秒甚至彻底无响应，期间任何程序都无法复制。
 
-1. 远程控制软件（如 UU 远程、Windows 远程桌面、ToDesk、向日葵等）为了节省带宽，同步图片或跨端数据时通常采用“延迟渲染”占位，等有程序读取时才跨网从远端拉取数据。
-2. 输入法或跨屏工具的后台剪贴板服务（如搜狗输入法、微信输入法、豆包输入法等）一旦监测到剪贴板变化，会立刻锁定全局剪贴板并请求读取数据。
-3. 当遇到远端网络慢、远端连接已断开但占位符仍残留，或后台云服务长期运行后长连接异常时，监听进程会持续占着剪贴板锁等待超时（往往长达 30 秒，甚至直接无响应挂死）。在此期间，全系统所有程序的复制操作都会失效。
+ClipboardGuard 常驻在系统托盘里，发现后台同步服务把剪贴板锁死超时后，会自动释放占用并按原启动参数重新拉起对应服务，两边的功能都可以继续保留。
 
-ClipboardGuard 的思路是不关掉任何一边的同步功能：平时毫秒级正常复制同步完全不干预；只有确认后台监听进程陷入异常超时占锁时，才自动解锁并静默恢复原后台服务。
+## 功能特点
 
-## 主要功能
+- **自动解锁并恢复后台服务**：内置适配搜狗输入法、微信输入法、豆包输入法、百度 / 讯飞 / QQ 输入法、`rdpclip.exe`（Windows 远程桌面）以及常见的跨设备同步和剪贴板工具。解除卡死后会在后台按原启动方式静默恢复服务。
+- **远控传大图自动放宽等待**：在远端电脑复制高清大图往回传时，检测到传输流量会自动延长等待时间，避免中途打断正常传图。
+- **通用后台守护与自定义名单**：除内置适配的软件外，也能自动处理其他无窗口后台监听进程造成的剪贴板死锁；带有可见窗口的办公文档、编辑器、浏览器和远控主界面默认受保护，也可以在界面里手动添加自动解锁或排除规则。
+- **只查窗口状态、轻量常驻**：只查询系统剪贴板的占用窗口状态，不读取剪贴板里的文字或图片内容。单文件约 340 KB，开机静默驻留托盘时内存占用约 11～14 MB。
 
-- **纯只读监测，不碰隐私内容**
-  轮询期间只查询剪贴板锁句柄、所有者进程及序列号，程序本身不打开、不读取、不修改剪贴板数据，既不接触用户隐私内容，也不会成为新的剪贴板锁竞争源。
-- **远控大图传输自动宽限**
-  实时追踪剪贴板所有者进程的吞吐与剪贴板线程活跃度。如果检测到远控软件正在跨网回传高清大图，会自动将超时上限从基础阈值（默认 `5 秒`）延长至传输宽限上限（默认 `15 秒`），避免误打断正常传图；若确认是无数据传输的空等或假死，则在基础阈值到期后立即解锁。
-- **三层安全识别与通用守护**
-  - **内置适配**：搜狗输入法、微信输入法、豆包输入法（含跨端互传及后台辅助进程）、百度 / 讯飞 / QQ 输入法、Windows 远程桌面（`rdpclip.exe`）与跨设备服务、VMware / VirtualBox 剪贴板代理，以及 Ditto / CopyQ / EcoPaste / KDE Connect 等常见工具。
-  - **通用后台守护**（默认开启，可随时开关）：自动识别不在内置列表中的纯后台无主窗口剪贴板监听进程，超时死锁后自动解锁恢复。
-  - **防误杀保护**：始终保护 Windows 核心系统进程与系统服务会话；默认保护带有可见主窗口的办公文档、代码编辑器、浏览器、即时通讯及远控画面主进程，防止丢失未保存文档或中断远控画面。
-  - **自定义规则**：支持在界面中从当前运行进程选择或手动输入进程名，灵活设为“自动解锁”或“排除保护”。
-- **原参数静默恢复与防震荡**
-  解除受管后台进程前，自动记录其原始启动命令行与工作目录；释放剪贴板后若输入法框架未自动拉起该进程，则按原启动参数在后台静默恢复。若同一个失效占位符在短时间内连续引发卡死，自动延迟拉起并等待新复制覆盖，避免循环重启。
-- **轻量单文件与静默托盘常驻**
-  基于 `.NET 9` 原生 WinForms 构建，框架依赖单文件约 `240 KB`。支持开机以 `--silent` 参数静默启动到系统托盘（不实例化主窗体，独占内存约 `11~14 MB`）；关闭主窗体即释放界面资源回托盘；重复运行会自动唤醒已有实例，不产生多开进程。
+## 运行与使用
 
-## 使用说明
+支持 Windows 10 / Windows 11（x64）。
 
-### 运行环境
+直接运行 `ClipboardGuard.exe` 会打开主界面并驻留右下角托盘；传入 `--silent` 参数则会直接静默进入托盘（在界面中开启“开机自动启动”时默认使用静默模式）。
 
-- **操作系统**：Windows 10 / Windows 11（x64）
-- **运行时**：
-  - 使用框架依赖单文件版（约 `240 KB`）：需已安装 [.NET 9 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/9.0)。
-  - 若需分发给未安装 .NET 运行时的电脑，可按下方说明编译为自带运行时的独立单文件版。
+通过主界面或托盘右键菜单可以：
 
-### 启动方式
+- 查看当前是哪个进程占用剪贴板，或一键手动释放占用
+- 开关自动解锁、通用后台守护与开机自启
+- 调整基础超时时间（默认 5 秒）与传图宽限时间（默认 15 秒）
+- 管理自定义进程规则，查看最近的自动恢复记录
 
-- **普通启动**：直接运行 `ClipboardGuard.exe`，打开主界面并驻留系统托盘。
-- **静默启动**：运行 `ClipboardGuard.exe --silent`（或 `--minimized`），直接驻留右下角托盘，不弹出主窗口。在界面或托盘菜单中开启“开机自动启动”时，默认写入该静默参数。
+配置与恢复记录保存在 `%LOCALAPPDATA%\ClipboardGuard\` 目录下。
 
-### 配置文件位置
+## 从源码编译
 
-设置与最近 100 条恢复记录自动保存在当前用户本地应用数据目录中：
+需要 [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)。
 
-- 配置文件：`%LOCALAPPDATA%\ClipboardGuard\settings.json`
-- 恢复记录：`%LOCALAPPDATA%\ClipboardGuard\history.json`
+编译轻量单文件版（约 340 KB，需本机已装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)）：
 
-## 从源码构建
+```powershell
+dotnet publish .\ClipboardGuard.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o .\dist
+```
 
-前置要求：已安装 [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)。
+如果需要发给未安装 .NET 运行时的电脑使用，可以编译自带运行时的独立单文件版：
 
-1. **生成应用图标**（仓库已包含预生成的 `Assets/app.ico`，如需重新生成可运行）：
+```powershell
+dotnet publish .\ClipboardGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\dist-standalone
+```
 
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\Assets\GenerateIcon.ps1
-   ```
+## License
 
-2. **编译框架依赖单文件版（推荐本机使用，约 240 KB）**：
-
-   ```powershell
-   dotnet publish .\ClipboardGuard.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o .\dist
-   ```
-
-3. **编译自带运行时的独立单文件版（免安装 .NET 运行时，便于分发）**：
-
-   ```powershell
-   dotnet publish .\ClipboardGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\dist-standalone
-   ```
-
-## 项目结构
-
-| 文件 / 目录 | 说明 |
-| --- | --- |
-| `Program.cs` | 程序入口、单实例互斥与唤醒事件处理 |
-| `TrayApplicationContext.cs` | 无窗体托盘驻留上下文与右键菜单管理 |
-| `ClipboardGuardEngine.cs` | 只读剪贴板轮询、传输宽限判定与自愈重启引擎 |
-| `ProcessClassifier.cs` | 三层安全分类引擎与内置输入法/剪贴板工具特征库 |
-| `NativeMethods.cs` | 只读 Win32 剪贴板状态、命令行快照与窗口查询封装 |
-| `GuardSettings.cs` | 配置、恢复记录持久化及开机自启注册表管理 |
-| `MainForm.cs` | 主状态展示与守护策略配置界面 |
-| `ProcessRulesForm.cs` | 内置适配范围查看与自定义进程规则管理弹窗 |
-| `ModernControls.cs` | 高 DPI 自绘卡片、开关、按钮与双缓冲列表控件 |
-| `TrayIconGenerator.cs` | 三态系统托盘矢量图标预渲染与句柄复用 |
-| `Assets/GenerateIcon.ps1` | 多尺寸应用图标 `.ico` 生成脚本 |
-
-## 开源协议
-
-本项目基于 [MIT License](LICENSE) 开源。
+[MIT](./LICENSE)
