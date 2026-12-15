@@ -1,7 +1,11 @@
-bin/
-obj/
+build/
 dist/
 dist-standalone/
+bin/
+obj/
 .vs/
 *.user
 *.suo
+*.obj
+*.res
+*.pdb

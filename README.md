@@ -13,11 +13,11 @@ ClipboardGuard 常驻在系统托盘里，发现后台同步服务把剪贴板�
 - **自动解锁并恢复后台服务**：内置适配搜狗输入法、微信输入法、豆包输入法、百度 / 讯飞 / QQ 输入法、`rdpclip.exe`（Windows 远程桌面）以及常见的跨设备同步和剪贴板工具。解除卡死后会在后台按原启动方式静默恢复服务。
 - **远控传大图自动放宽等待**：在远端电脑复制高清大图往回传时，检测到传输流量会自动延长等待时间，避免中途打断正常传图。
 - **通用后台守护与自定义名单**：除内置适配的软件外，也能自动处理其他无窗口后台监听进程造成的剪贴板死锁；带有可见窗口的办公文档、编辑器、浏览器和远控主界面默认受保护，也可以在界面里手动添加自动解锁或排除规则。
-- **只查窗口状态、轻量常驻**：只查询系统剪贴板的占用窗口状态，不读取剪贴板里的文字或图片内容。单文件约 340 KB，开机静默驻留托盘时内存占用约 11～14 MB。
+- **零依赖单文件、KB 级常驻内存**：使用纯原生 Win32 C++ 构建，只查窗口占用状态、不读取剪贴板内容。整个独立可执行文件约 336 KB，免安装 `.NET` 或 VC++ 运行库；开机静默驻留托盘时专用内存不到 1 MB（约 200～500 KB），关闭主界面后会自动回收内存回落至 KB 级。
 
 ## 运行与使用
 
-支持 Windows 10 / Windows 11（x64）。
+支持 Windows 10 / Windows 11（x64），下载 `ClipboardGuard.exe` 直接运行，无需安装额外运行环境。
 
 直接运行 `ClipboardGuard.exe` 会打开主界面并驻留右下角托盘；传入 `--silent` 参数则会直接静默进入托盘（在界面中开启“开机自动启动”时默认使用静默模式）。
 
@@ -32,18 +32,12 @@ ClipboardGuard 常驻在系统托盘里，发现后台同步服务把剪贴板�
 
 ## 从源码编译
 
-需要 [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)。
+需要安装 Visual Studio（或 Build Tools）的“使用 C++ 的桌面开发”工具链及 Windows 10 / 11 SDK。
 
-编译轻量单文件版（约 340 KB，需本机已装 [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0)）：
-
-```powershell
-dotnet publish .\ClipboardGuard.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o .\dist
-```
-
-如果需要发给未安装 .NET 运行时的电脑使用，可以编译自带运行时的独立单文件版：
+在项目根目录运行一键构建脚本即可生成静态链接单文件 `dist\ClipboardGuard.exe`：
 
 ```powershell
-dotnet publish .\ClipboardGuard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\dist-standalone
+.\build.ps1
 ```
 
 ## License
