@@ -213,7 +213,7 @@ internal sealed class MainForm : Form
         AddUnitLabel(settingsCard, "秒", cardWidth - innerPad - unitW, row5Y);
 
         AddRowLabel(settingsCard, "传输宽限上限", innerPad, row6Y);
-        _maxGraceInput = CreateNumberInput(numX, row6Y - S(2), numW, 5, 60, _engine.Settings.MaxGraceSeconds);
+        _maxGraceInput = CreateNumberInput(numX, row6Y - S(2), numW, 3, 60, _engine.Settings.MaxGraceSeconds);
         _maxGraceInput.ValueChanged += OnTimeoutInputChanged;
         settingsCard.Controls.Add(_maxGraceInput);
         AddUnitLabel(settingsCard, "秒", cardWidth - innerPad - unitW, row6Y);
@@ -306,7 +306,7 @@ internal sealed class MainForm : Form
 
         var versionLabel = new Label
         {
-            Text = "v1.1.1",
+            Text = "v1.1.2",
             Font = _smallFont,
             ForeColor = Color.FromArgb(156, 163, 175),
             TextAlign = ContentAlignment.TopRight,
@@ -378,7 +378,7 @@ internal sealed class MainForm : Form
             _universalToggle.SetCheckedSilently(_engine.Settings.UniversalBackgroundGuard);
             _autoStartToggle.SetCheckedSilently(StartupManager.IsAutoStartEnabled());
             _baseTimeoutInput.Value = Math.Clamp(_engine.Settings.BaseTimeoutSeconds, 2, 30);
-            _maxGraceInput.Value = Math.Clamp(_engine.Settings.MaxGraceSeconds, 5, 60);
+            _maxGraceInput.Value = Math.Clamp(_engine.Settings.MaxGraceSeconds, 3, 60);
         }
         finally
         {

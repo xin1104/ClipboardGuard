@@ -19,15 +19,15 @@ internal sealed class GuardSettings
 {
     public bool GuardEnabled { get; set; } = true;
     public bool UniversalBackgroundGuard { get; set; } = true;
-    public int BaseTimeoutSeconds { get; set; } = 5;
-    public int MaxGraceSeconds { get; set; } = 15;
+    public int BaseTimeoutSeconds { get; set; } = 3;
+    public int MaxGraceSeconds { get; set; } = 10;
     public int TotalRecoveredCount { get; set; }
     public List<ProcessRuleItem> CustomRules { get; set; } = new();
 
     public void Normalize()
     {
         BaseTimeoutSeconds = Math.Clamp(BaseTimeoutSeconds, 2, 30);
-        MaxGraceSeconds = Math.Clamp(MaxGraceSeconds, 5, 60);
+        MaxGraceSeconds = Math.Clamp(MaxGraceSeconds, 3, 60);
         if (MaxGraceSeconds < BaseTimeoutSeconds)
         {
             MaxGraceSeconds = BaseTimeoutSeconds;

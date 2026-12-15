@@ -25,7 +25,7 @@ From the main window or tray menu, you can:
 
 - Inspect which process currently holds the clipboard lock and release it manually
 - Toggle automatic unlocking, universal background guard, and start on boot
-- Customize the base timeout (default 5s) and transfer grace limit (default 15s)
+- Customize the base timeout (default 3s) and transfer grace limit (default 10s)
 - Manage custom process rules and review recent recovery history
 
 Settings and recovery logs are stored under `%LOCALAPPDATA%\ClipboardGuard\`.
