@@ -3,12 +3,26 @@ using Microsoft.Win32;
 
 namespace ClipboardGuard;
 
+internal enum CustomRuleKind
+{
+    AutoRecover = 0,
+    Exclude = 1
+}
+
+internal sealed class ProcessRuleItem
+{
+    public string ProcessName { get; set; } = string.Empty;
+    public CustomRuleKind Kind { get; set; }
+}
+
 internal sealed class GuardSettings
 {
     public bool GuardEnabled { get; set; } = true;
+    public bool UniversalBackgroundGuard { get; set; } = true;
     public int BaseTimeoutSeconds { get; set; } = 5;
     public int MaxGraceSeconds { get; set; } = 15;
     public int TotalRecoveredCount { get; set; }
+    public List<ProcessRuleItem> CustomRules { get; set; } = new();
 
     public void Normalize()
     {
@@ -23,6 +37,47 @@ internal sealed class GuardSettings
         {
             TotalRecoveredCount = 0;
         }
+
+        CustomRules ??= new List<ProcessRuleItem>();
+        var dedup = new Dictionary<string, ProcessRuleItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (ProcessRuleItem item in CustomRules)
+        {
+            string normalized = NormalizeProcessName(item.ProcessName);
+            if (string.IsNullOrEmpty(normalized))
+            {
+                continue;
+            }
+
+            string baseKey = Path.GetFileNameWithoutExtension(normalized);
+            dedup[baseKey] = new ProcessRuleItem
+            {
+                ProcessName = normalized,
+                Kind = item.Kind
+            };
+        }
+
+        CustomRules = dedup.Values.ToList();
+    }
+
+    internal static string NormalizeProcessName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        string name = Path.GetFileName(raw.Trim().Trim('"'));
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return string.Empty;
+        }
+
+        if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            name += ".exe";
+        }
+
+        return name;
     }
 }
 
@@ -199,5 +254,44 @@ internal static class StartupManager
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 若某受管程序生前无显式启动参数，尝试从当前用户自启注册表读取其官方静默启动参数。
+    /// </summary>
+    internal static string TryGetRegisteredStartupArguments(string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
+            if (key is null)
+            {
+                return string.Empty;
+            }
+
+            foreach (string name in key.GetValueNames())
+            {
+                if (key.GetValue(name) is not string rawCmd || string.IsNullOrWhiteSpace(rawCmd))
+                {
+                    continue;
+                }
+
+                if (rawCmd.Contains(exePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return NativeMethods.ExtractArgumentsFromCommandLine(rawCmd, exePath);
+                }
+            }
+        }
+        catch
+        {
+            // 忽略注册表读取异常
+        }
+
+        return string.Empty;
     }
 }

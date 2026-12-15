@@ -10,6 +10,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _guardMenuItem;
+    private readonly ToolStripMenuItem _universalMenuItem;
     private readonly ToolStripMenuItem _autoStartMenuItem;
     private readonly Control _uiMarshalHost;
     private readonly RegisteredWaitHandle? _wakeRegistration;
@@ -63,6 +64,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _mainForm?.SyncControlsFromSettings();
         };
 
+        _universalMenuItem = new ToolStripMenuItem("通用后台守护")
+        {
+            CheckOnClick = false
+        };
+        _universalMenuItem.Click += (_, _) =>
+        {
+            _engine.SetUniversalGuardEnabled(!_engine.Settings.UniversalBackgroundGuard);
+            SyncMenuStates();
+            _mainForm?.SyncControlsFromSettings();
+        };
+
         _autoStartMenuItem = new ToolStripMenuItem("开机自动启动")
         {
             CheckOnClick = false
@@ -82,6 +94,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(releaseItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_guardMenuItem);
+        _menu.Items.Add(_universalMenuItem);
         _menu.Items.Add(_autoStartMenuItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(exitItem);
@@ -154,6 +167,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void SyncMenuStates()
     {
         _guardMenuItem.Checked = _engine.Settings.GuardEnabled;
+        _universalMenuItem.Checked = _engine.Settings.UniversalBackgroundGuard;
         _autoStartMenuItem.Checked = StartupManager.IsAutoStartEnabled();
     }
 

@@ -8,7 +8,8 @@ namespace ClipboardGuard;
 internal sealed class MainForm : Form
 {
     private readonly ClipboardGuardEngine _engine;
-    private readonly Action _syncAutoStartAction;
+    private readonly Icon _appIcon;
+    private readonly Action _syncMenuStatesAction;
     private readonly bool _allowExit;
 
     private readonly Font _sectionFont;
@@ -25,6 +26,7 @@ internal sealed class MainForm : Form
     private readonly ModernButton _releaseButton;
 
     private readonly ModernToggle _guardToggle;
+    private readonly ModernToggle _universalToggle;
     private readonly ModernToggle _autoStartToggle;
     private readonly NumericUpDown _baseTimeoutInput;
     private readonly NumericUpDown _maxGraceInput;
@@ -35,10 +37,11 @@ internal sealed class MainForm : Form
 
     private bool _suppressSettingEvents;
 
-    internal MainForm(ClipboardGuardEngine engine, Icon appIcon, Action syncAutoStartAction, string latestStatus)
+    internal MainForm(ClipboardGuardEngine engine, Icon appIcon, Action syncMenuStatesAction, string latestStatus)
     {
         _engine = engine;
-        _syncAutoStartAction = syncAutoStartAction;
+        _appIcon = appIcon;
+        _syncMenuStatesAction = syncMenuStatesAction;
         _allowExit = false;
 
         Text = "剪贴板守护";
@@ -125,7 +128,7 @@ internal sealed class MainForm : Form
             Left = margin,
             Top = statusCard.Bottom + cardGap,
             Width = cardWidth,
-            Height = S(176),
+            Height = S(238),
             CornerRadius = S(10)
         };
 
@@ -142,17 +145,19 @@ internal sealed class MainForm : Form
 
         int toggleW = S(42);
         int toggleH = S(22);
-        int rightControlX = cardWidth - innerPad - toggleW;
+        int rightToggleX = cardWidth - innerPad - toggleW;
 
         int row1Y = S(48);
         int row2Y = S(78);
-        int row3Y = S(110);
-        int row4Y = S(140);
+        int row3Y = S(108);
+        int row4Y = S(138);
+        int row5Y = S(170);
+        int row6Y = S(200);
 
         AddRowLabel(settingsCard, "自动解锁守护", innerPad, row1Y);
         _guardToggle = new ModernToggle
         {
-            Left = rightControlX,
+            Left = rightToggleX,
             Top = row1Y,
             Width = toggleW,
             Height = toggleH
@@ -160,32 +165,58 @@ internal sealed class MainForm : Form
         _guardToggle.CheckedChanged += OnGuardToggleChanged;
         settingsCard.Controls.Add(_guardToggle);
 
-        AddRowLabel(settingsCard, "开机自动启动", innerPad, row2Y);
+        AddRowLabel(settingsCard, "通用后台守护", innerPad, row2Y);
+        _universalToggle = new ModernToggle
+        {
+            Left = rightToggleX,
+            Top = row2Y,
+            Width = toggleW,
+            Height = toggleH
+        };
+        _universalToggle.CheckedChanged += OnUniversalToggleChanged;
+        settingsCard.Controls.Add(_universalToggle);
+
+        AddRowLabel(settingsCard, "开机自动启动", innerPad, row3Y);
         _autoStartToggle = new ModernToggle
         {
-            Left = rightControlX,
-            Top = row2Y,
+            Left = rightToggleX,
+            Top = row3Y,
             Width = toggleW,
             Height = toggleH
         };
         _autoStartToggle.CheckedChanged += OnAutoStartToggleChanged;
         settingsCard.Controls.Add(_autoStartToggle);
 
+        AddRowLabel(settingsCard, "受管进程名单", innerPad, row4Y);
+        var manageRulesButton = new ModernButton
+        {
+            Text = "管理",
+            Font = _smallFont,
+            IsPrimary = false,
+            CornerRadius = S(6),
+            Width = S(68),
+            Height = S(25),
+            Left = cardWidth - innerPad - S(68),
+            Top = row4Y - S(1)
+        };
+        manageRulesButton.Click += OnManageRulesClick;
+        settingsCard.Controls.Add(manageRulesButton);
+
         int unitW = S(22);
         int numW = S(68);
         int numX = cardWidth - innerPad - unitW - numW - S(4);
 
-        AddRowLabel(settingsCard, "基础超时时间", innerPad, row3Y);
-        _baseTimeoutInput = CreateNumberInput(numX, row3Y - S(2), numW, 2, 30, _engine.Settings.BaseTimeoutSeconds);
+        AddRowLabel(settingsCard, "基础超时时间", innerPad, row5Y);
+        _baseTimeoutInput = CreateNumberInput(numX, row5Y - S(2), numW, 2, 30, _engine.Settings.BaseTimeoutSeconds);
         _baseTimeoutInput.ValueChanged += OnTimeoutInputChanged;
         settingsCard.Controls.Add(_baseTimeoutInput);
-        AddUnitLabel(settingsCard, "秒", cardWidth - innerPad - unitW, row3Y);
+        AddUnitLabel(settingsCard, "秒", cardWidth - innerPad - unitW, row5Y);
 
-        AddRowLabel(settingsCard, "传输宽限上限", innerPad, row4Y);
-        _maxGraceInput = CreateNumberInput(numX, row4Y - S(2), numW, 5, 60, _engine.Settings.MaxGraceSeconds);
+        AddRowLabel(settingsCard, "传输宽限上限", innerPad, row6Y);
+        _maxGraceInput = CreateNumberInput(numX, row6Y - S(2), numW, 5, 60, _engine.Settings.MaxGraceSeconds);
         _maxGraceInput.ValueChanged += OnTimeoutInputChanged;
         settingsCard.Controls.Add(_maxGraceInput);
-        AddUnitLabel(settingsCard, "秒", cardWidth - innerPad - unitW, row4Y);
+        AddUnitLabel(settingsCard, "秒", cardWidth - innerPad - unitW, row6Y);
 
         // ===== 卡片 3：恢复记录 =====
         var historyCard = new ModernCard
@@ -193,7 +224,7 @@ internal sealed class MainForm : Form
             Left = margin,
             Top = settingsCard.Bottom + cardGap,
             Width = cardWidth,
-            Height = S(168),
+            Height = S(162),
             CornerRadius = S(10)
         };
 
@@ -233,7 +264,7 @@ internal sealed class MainForm : Form
             Left = innerPad,
             Top = S(44),
             Width = contentWidth,
-            Height = S(110)
+            Height = S(104)
         };
         _historyList.Columns.Add("时间", S(108));
         _historyList.Columns.Add("进程", S(128));
@@ -250,7 +281,7 @@ internal sealed class MainForm : Form
             Left = innerPad + S(2),
             Top = S(76),
             Width = contentWidth - S(4),
-            Height = S(64)
+            Height = S(58)
         };
 
         historyCard.Controls.Add(historyTitle);
@@ -275,7 +306,7 @@ internal sealed class MainForm : Form
 
         var versionLabel = new Label
         {
-            Text = "v1.0.0",
+            Text = "v1.1.0",
             Font = _smallFont,
             ForeColor = Color.FromArgb(156, 163, 175),
             TextAlign = ContentAlignment.TopRight,
@@ -344,6 +375,7 @@ internal sealed class MainForm : Form
         try
         {
             _guardToggle.SetCheckedSilently(_engine.Settings.GuardEnabled);
+            _universalToggle.SetCheckedSilently(_engine.Settings.UniversalBackgroundGuard);
             _autoStartToggle.SetCheckedSilently(StartupManager.IsAutoStartEnabled());
             _baseTimeoutInput.Value = Math.Clamp(_engine.Settings.BaseTimeoutSeconds, 2, 30);
             _maxGraceInput.Value = Math.Clamp(_engine.Settings.MaxGraceSeconds, 5, 60);
@@ -480,7 +512,18 @@ internal sealed class MainForm : Form
         }
 
         _engine.SetGuardEnabled(_guardToggle.Checked);
-        _syncAutoStartAction();
+        _syncMenuStatesAction();
+    }
+
+    private void OnUniversalToggleChanged(object? sender, EventArgs e)
+    {
+        if (_suppressSettingEvents)
+        {
+            return;
+        }
+
+        _engine.SetUniversalGuardEnabled(_universalToggle.Checked);
+        _syncMenuStatesAction();
     }
 
     private void OnAutoStartToggleChanged(object? sender, EventArgs e)
@@ -502,7 +545,13 @@ internal sealed class MainForm : Form
         }
 
         _footerStatusLabel.Text = target ? "已开启开机自动启动" : "已关闭开机自动启动";
-        _syncAutoStartAction();
+        _syncMenuStatesAction();
+    }
+
+    private void OnManageRulesClick(object? sender, EventArgs e)
+    {
+        using var dialog = new ProcessRulesForm(_engine, _appIcon);
+        dialog.ShowDialog(this);
     }
 
     private void OnTimeoutInputChanged(object? sender, EventArgs e)

@@ -27,7 +27,7 @@ internal sealed record ClipboardSnapshot(
     bool OwnerTransferActive);
 
 /// <summary>
-/// 后台只读剪贴板监控与防死锁自愈引擎。
+/// 后台只读剪贴板监控与通用防死锁自愈引擎。
 /// </summary>
 internal sealed class ClipboardGuardEngine : IDisposable
 {
@@ -36,12 +36,6 @@ internal sealed class ClipboardGuardEngine : IDisposable
     private const double TransferGraceHoldWindowSeconds = 1.5;
     private const int PoisonCooldownSeconds = 60;
     private const int PoisonDeferRestartSeconds = 30;
-
-    private static readonly HashSet<string> ControlledProcessBaseNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "SogouCloud",
-        "rdpclip"
-    };
 
     private readonly System.Windows.Forms.Timer _pollTimer;
     private readonly List<RecoveryRecord> _history;
@@ -123,6 +117,19 @@ internal sealed class ClipboardGuardEngine : IDisposable
         PollOnce();
     }
 
+    internal void SetUniversalGuardEnabled(bool enabled)
+    {
+        if (Settings.UniversalBackgroundGuard == enabled)
+        {
+            return;
+        }
+
+        Settings.UniversalBackgroundGuard = enabled;
+        SettingsStore.SaveSettings(Settings);
+        StatusMessageChanged?.Invoke(enabled ? "已开启通用后台守护" : "已切换为仅受管名单守护");
+        PollOnce();
+    }
+
     internal void UpdateTimeouts(int baseTimeoutSeconds, int maxGraceSeconds)
     {
         Settings.BaseTimeoutSeconds = baseTimeoutSeconds;
@@ -130,6 +137,14 @@ internal sealed class ClipboardGuardEngine : IDisposable
         Settings.Normalize();
         SettingsStore.SaveSettings(Settings);
         StatusMessageChanged?.Invoke("设置已保存");
+    }
+
+    internal void UpdateCustomRules(List<ProcessRuleItem> rules)
+    {
+        Settings.CustomRules = rules;
+        Settings.Normalize();
+        SettingsStore.SaveSettings(Settings);
+        StatusMessageChanged?.Invoke("进程规则已更新");
     }
 
     internal void ClearHistory()
@@ -156,9 +171,18 @@ internal sealed class ClipboardGuardEngine : IDisposable
             ? Math.Max(0, (DateTime.UtcNow - _lockStartUtc).TotalSeconds)
             : 0;
 
-        if (IsControlledProcess(procName))
+        ProcessGuardPolicy policy = ProcessClassifier.Evaluate(lockPid, procName, exePath, openHwnd, Settings);
+
+        if (policy == ProcessGuardPolicy.SystemProtected)
         {
-            bool ok = ReleaseControlledProcess(lockPid, procName, exePath, heldSeconds, seq, isAuto: false);
+            string protectedMsg = "系统核心进程受保护，无法结束";
+            StatusMessageChanged?.Invoke(protectedMsg);
+            return (false, protectedMsg);
+        }
+
+        if (policy == ProcessGuardPolicy.ManagedAutoRecover)
+        {
+            bool ok = ReleaseManagedProcess(lockPid, procName, exePath, heldSeconds, seq, isAuto: false);
             string msg = ok ? "已释放剪贴板占用并恢复后台服务" : "释放占用失败，请检查权限";
             StatusMessageChanged?.Invoke(msg);
             PollOnce();
@@ -289,19 +313,27 @@ internal sealed class ClipboardGuardEngine : IDisposable
 
         SnapshotUpdated?.Invoke(CurrentSnapshot);
 
-        if (!Settings.GuardEnabled || !IsControlledProcess(lockName))
+        if (!Settings.GuardEnabled)
         {
             return;
         }
 
         double effectiveTimeout = transferActive ? Settings.MaxGraceSeconds : Settings.BaseTimeoutSeconds;
-        if (heldSeconds >= effectiveTimeout)
+        if (heldSeconds < effectiveTimeout)
         {
-            bool released = ReleaseControlledProcess(lockPid, lockName, lockPath, heldSeconds, seq, isAuto: true);
-            if (released)
-            {
-                StatusMessageChanged?.Invoke($"已自动恢复 {lockName} 占用的剪贴板");
-            }
+            return;
+        }
+
+        ProcessGuardPolicy policy = ProcessClassifier.Evaluate(lockPid, lockName, lockPath, openHwnd, Settings);
+        if (policy != ProcessGuardPolicy.ManagedAutoRecover)
+        {
+            return;
+        }
+
+        bool released = ReleaseManagedProcess(lockPid, lockName, lockPath, heldSeconds, seq, isAuto: true);
+        if (released)
+        {
+            StatusMessageChanged?.Invoke($"已自动恢复 {lockName} 占用的剪贴板");
         }
     }
 
@@ -359,8 +391,12 @@ internal sealed class ClipboardGuardEngine : IDisposable
                (now - _lastTransferActiveUtc).TotalSeconds <= TransferGraceHoldWindowSeconds;
     }
 
-    private bool ReleaseControlledProcess(uint pid, string procName, string? exePath, double heldSeconds, uint seq, bool isAuto)
+    private bool ReleaseManagedProcess(uint pid, string procName, string? exePath, double heldSeconds, uint seq, bool isAuto)
     {
+        // 终止前先快照原始启动参数，用于无感原样恢复
+        string? rawCmd = NativeMethods.TryGetProcessCommandLine(pid);
+        string capturedArgs = NativeMethods.ExtractArgumentsFromCommandLine(rawCmd, exePath);
+
         bool killed = TerminateProcessAndVerify(pid);
         if (!killed)
         {
@@ -387,13 +423,35 @@ internal sealed class ClipboardGuardEngine : IDisposable
 
         if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
         {
-            ScheduleBackgroundServiceRestart(procName, exePath, seq, isRepeatedPoison);
+            string resolvedArgs = ResolveRestartArguments(procName, exePath, capturedArgs);
+            ScheduleBackgroundServiceRestart(procName, exePath, resolvedArgs, seq, isRepeatedPoison);
         }
 
         return true;
     }
 
-    private void ScheduleBackgroundServiceRestart(string procName, string exePath, uint poisonSeq, bool deferForPoison)
+    private static string ResolveRestartArguments(string procName, string exePath, string capturedArgs)
+    {
+        if (!string.IsNullOrWhiteSpace(capturedArgs))
+        {
+            return capturedArgs;
+        }
+
+        string baseName = Path.GetFileNameWithoutExtension(procName);
+        if (baseName.Equals("SogouCloud", StringComparison.OrdinalIgnoreCase))
+        {
+            return "-daemon";
+        }
+
+        return StartupManager.TryGetRegisteredStartupArguments(exePath);
+    }
+
+    private void ScheduleBackgroundServiceRestart(
+        string procName,
+        string exePath,
+        string resolvedArgs,
+        uint poisonSeq,
+        bool deferForPoison)
     {
         _pendingRestartCts?.Cancel();
         _pendingRestartCts?.Dispose();
@@ -407,7 +465,7 @@ internal sealed class ClipboardGuardEngine : IDisposable
             {
                 if (deferForPoison)
                 {
-                    // 同一坏占位符反复触发时，等待剪贴板内容被新复制覆盖或满冷却期后再拉起
+                    // 同一失效占位符反复引发卡死时，等待新复制覆盖或满冷却期后再恢复服务
                     DateTime deadline = DateTime.UtcNow.AddSeconds(PoisonDeferRestartSeconds);
                     while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
                     {
@@ -421,7 +479,7 @@ internal sealed class ClipboardGuardEngine : IDisposable
                 }
                 else
                 {
-                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                    await Task.Delay(1200, ct).ConfigureAwait(false);
                 }
 
                 if (ct.IsCancellationRequested)
@@ -430,23 +488,20 @@ internal sealed class ClipboardGuardEngine : IDisposable
                 }
 
                 string baseName = Path.GetFileNameWithoutExtension(procName);
-                // 若系统或输入法已自动重新拉起同类进程，则不重复启动
+                // 若输入法主框架或系统已自动拉起该后台进程，避免重复启动
                 if (Process.GetProcessesByName(baseName).Length > 0)
                 {
                     return;
                 }
 
-                string args = baseName.Equals("SogouCloud", StringComparison.OrdinalIgnoreCase)
-                    ? "-daemon"
-                    : string.Empty;
-
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = exePath,
-                    Arguments = args,
+                    Arguments = resolvedArgs,
                     WorkingDirectory = Path.GetDirectoryName(exePath) ?? string.Empty,
                     UseShellExecute = false,
-                    CreateNoWindow = true
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
                 };
 
                 Process.Start(startInfo);
@@ -508,17 +563,6 @@ internal sealed class ClipboardGuardEngine : IDisposable
         SettingsStore.SaveSettings(Settings);
         SettingsStore.SaveHistory(_history);
         HistoryChanged?.Invoke();
-    }
-
-    private static bool IsControlledProcess(string procName)
-    {
-        if (string.IsNullOrWhiteSpace(procName))
-        {
-            return false;
-        }
-
-        string baseName = Path.GetFileNameWithoutExtension(procName);
-        return ControlledProcessBaseNames.Contains(baseName);
     }
 
     private void ResetLockTracking()

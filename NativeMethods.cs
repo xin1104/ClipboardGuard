@@ -5,15 +5,18 @@ using System.Text;
 namespace ClipboardGuard;
 
 /// <summary>
-/// 封装只读剪贴板状态探测与进程/线程指标查询的原生 Win32 API。
+/// 封装只读剪贴板状态探测与进程/线程/窗口指标查询的原生 Win32 API。
 /// 全程不调用 OpenClipboard / GetClipboardData / EmptyClipboard，避免干扰剪贴板。
 /// </summary>
 internal static class NativeMethods
 {
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint ThreadQueryLimitedInformation = 0x0800;
+    private const int ProcessCommandLineInformation = 60;
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwcpRound = 2;
+
+    private static readonly uint CurrentSessionId = ResolveCurrentSessionId();
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct IoCounters
@@ -25,6 +28,16 @@ internal static class NativeMethods
         public ulong WriteTransferCount;
         public ulong OtherTransferCount;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UnicodeString
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
     internal static extern IntPtr GetOpenClipboardWindow();
@@ -45,6 +58,17 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool IsHungAppWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool DestroyIcon(IntPtr hIcon);
@@ -64,6 +88,10 @@ internal static class NativeMethods
     private static extern bool GetProcessIoCounters(IntPtr hProcess, out IoCounters lpIoCounters);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenThread(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwThreadId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -78,6 +106,62 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(
+        IntPtr processHandle,
+        int processInformationClass,
+        IntPtr processInformation,
+        uint processInformationLength,
+        out uint returnLength);
+
+    private static uint ResolveCurrentSessionId()
+    {
+        return ProcessIdToSessionId((uint)Environment.ProcessId, out uint sid) ? sid : 1;
+    }
+
+    internal static bool IsCurrentUserSession(uint pid)
+    {
+        if (pid == 0)
+        {
+            return false;
+        }
+
+        return ProcessIdToSessionId(pid, out uint sid) && sid == CurrentSessionId && sid != 0;
+    }
+
+    internal static bool HasVisibleTopLevelAppWindow(uint pid)
+    {
+        if (pid == 0)
+        {
+            return false;
+        }
+
+        bool found = false;
+        EnumWindows((hWnd, lParam) =>
+        {
+            if (!IsWindowVisible(hWnd))
+            {
+                return true;
+            }
+
+            GetWindowThreadProcessId(hWnd, out uint winPid);
+            if (winPid != pid)
+            {
+                return true;
+            }
+
+            if (GetWindowTextLength(hWnd) > 0)
+            {
+                found = true;
+                return false;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+
+        return found;
+    }
 
     internal static string GetWindowClassName(IntPtr hWnd)
     {
@@ -119,6 +203,98 @@ internal static class NativeMethods
         }
 
         return null;
+    }
+
+    internal static string? TryGetProcessCommandLine(uint pid)
+    {
+        if (pid == 0)
+        {
+            return null;
+        }
+
+        IntPtr hProc = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (hProc == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            _ = NtQueryInformationProcess(hProc, ProcessCommandLineInformation, IntPtr.Zero, 0, out uint needed);
+            if (needed == 0 || needed > 65536)
+            {
+                return null;
+            }
+
+            IntPtr buffer = Marshal.AllocHGlobal((int)needed);
+            try
+            {
+                int status = NtQueryInformationProcess(hProc, ProcessCommandLineInformation, buffer, needed, out _);
+                if (status != 0)
+                {
+                    return null;
+                }
+
+                UnicodeString us = Marshal.PtrToStructure<UnicodeString>(buffer);
+                if (us.Buffer == IntPtr.Zero || us.Length == 0)
+                {
+                    return string.Empty;
+                }
+
+                return Marshal.PtrToStringUni(us.Buffer, us.Length / 2);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
+    internal static string ExtractArgumentsFromCommandLine(string? rawCommandLine, string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(rawCommandLine))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = rawCommandLine.Trim();
+        if (trimmed.StartsWith('"'))
+        {
+            int closingQuote = trimmed.IndexOf('"', 1);
+            if (closingQuote > 0 && closingQuote < trimmed.Length - 1)
+            {
+                return trimmed[(closingQuote + 1)..].Trim();
+            }
+            return string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(exePath) &&
+            trimmed.StartsWith(exePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed[exePath.Length..].Trim();
+        }
+
+        int firstSpace = trimmed.IndexOfAny([' ', '\t']);
+        if (firstSpace < 0)
+        {
+            return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? string.Empty : trimmed;
+        }
+
+        string firstToken = trimmed[..firstSpace];
+        if (firstToken.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed[(firstSpace + 1)..].Trim();
+        }
+
+        return trimmed;
     }
 
     internal static string TryGetProcessDisplayName(uint pid, out string? fullPath)
